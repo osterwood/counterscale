@@ -197,6 +197,24 @@ Counterscale.init({
 Counterscale.trackPageview();
 ```
 
+### Bot Filtering
+
+Hits from known bots and crawlers (detected from the User-Agent with [isbot](https://github.com/omrilotan/isbot)) are not recorded. They get the same response as any other hit. To record them anyway, set the `CF_BOT_FILTER_ENABLED` secret to `false`:
+
+```bash
+echo "false" | npx wrangler secret put CF_BOT_FILTER_ENABLED --name counterscale
+```
+
+### User-Agent Storage
+
+By default, each hit stores the visitor's raw User-Agent string, along with the browser name, version, device type and model parsed from it. To store only the parsed fields, set the `CF_STORE_USER_AGENT` secret to `false`:
+
+```bash
+echo "false" | npx wrangler secret put CF_STORE_USER_AGENT --name counterscale
+```
+
+The dashboard doesn't use the raw User-Agent, so nothing in it changes.
+
 ### Custom Domains
 
 The deployment URL can always be changed to go behind a custom domain you own. [More here](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
