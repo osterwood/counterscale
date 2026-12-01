@@ -14,6 +14,7 @@ declare namespace Cloudflare {
 		TRACKER_ALLOWED_ORIGINS?: string;
 		CF_BOT_FILTER_ENABLED: string;
 		CF_STORE_USER_AGENT: string;
+		CF_DASHBOARD_TRACKING_ENABLED?: string;
 		CF_EVENTS_DATASET_NAME: string;
 		DAILY_ROLLUPS: R2Bucket;
 		WEB_COUNTER_AE: AnalyticsEngineDataset;

@@ -254,6 +254,14 @@ echo "false" | npx wrangler secret put CF_STORE_USER_AGENT --name counterscale
 
 The dashboard doesn't use the raw User-Agent, so nothing in it changes.
 
+### Dashboard Tracking
+
+The dashboard loads the tracker on its own pages, recording your visits to it as the site `counterscale-dev`. To turn that off, set the `CF_DASHBOARD_TRACKING_ENABLED` secret to `false`:
+
+```bash
+echo "false" | npx wrangler secret put CF_DASHBOARD_TRACKING_ENABLED --name counterscale
+```
+
 ### Custom Domains
 
 The deployment URL can always be changed to go behind a custom domain you own. [More here](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).

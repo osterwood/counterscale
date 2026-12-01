@@ -43,6 +43,16 @@ function getVersionMeta(version: string | null | undefined): {
     }
 }
 
+/**
+ * Whether the dashboard loads the tracker on its own pages (as site
+ * "counterscale-dev"). On unless CF_DASHBOARD_TRACKING_ENABLED is "false".
+ */
+export function isDashboardTrackingEnabled(env?: {
+    CF_DASHBOARD_TRACKING_ENABLED?: string;
+}): boolean {
+    return env?.CF_DASHBOARD_TRACKING_ENABLED !== "false";
+}
+
 export const loader = async ({ context, request }: LoaderFunctionArgs) => {
     // specified during deploy via wrangler --var VERSION:value
     const version = context.cloudflare?.env?.VERSION;
@@ -56,6 +66,7 @@ export const loader = async ({ context, request }: LoaderFunctionArgs) => {
         url: request.url,
         user,
         isAuthEnabled: isAuthEnabled(context.cloudflare.env),
+        trackDashboard: isDashboardTrackingEnabled(context.cloudflare.env),
     };
 };
 
@@ -113,11 +124,13 @@ export const Layout = ({ children = [] }: { children: React.ReactNode }) => {
                 </div>
                 <ScrollRestoration />
                 <Scripts />
-                <script
-                    id="counterscale-script"
-                    data-site-id="counterscale-dev"
-                    src="/tracker.js"
-                ></script>
+                {"trackDashboard" in data && data.trackDashboard === false ? null : (
+                    <script
+                        id="counterscale-script"
+                        data-site-id="counterscale-dev"
+                        src="/tracker.js"
+                    ></script>
+                )}
             </body>
         </html>
     );
