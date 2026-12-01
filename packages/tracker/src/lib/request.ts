@@ -68,3 +68,28 @@ export function makeRequest(url: string, params: CollectRequestParams) {
     xhr.timeout = REQUEST_TIMEOUT;
     xhr.send();
 }
+
+/**
+ * Sends an event to the collect endpoint. Uses fetch with keepalive, so the
+ * request still completes when the event comes from a click that leaves the
+ * page (a download or an outbound link). Falls back to XHR without fetch.
+ * @param url The collect endpoint URL
+ * @param params The parameters to send
+ */
+export function sendEvent(url: string, params: CollectRequestParams) {
+    const fullUrl = buildCollectUrl(url, params);
+
+    if (typeof fetch === "function") {
+        fetch(fullUrl, {
+            method: "GET",
+            mode: "no-cors",
+            credentials: "omit",
+            keepalive: true,
+        }).catch(() => {
+            // events are best-effort
+        });
+        return;
+    }
+
+    makeRequest(url, params);
+}

@@ -24,7 +24,7 @@ export function autoTrackPageviews(client: Client) {
     return cleanupFn;
 }
 
-function getCanonicalUrl() {
+export function getCanonicalUrl() {
     const canonical = document.querySelector(
         'link[rel="canonical"][href]',
     ) as HTMLLinkElement;

@@ -669,4 +669,108 @@ describe("collectRequestHandler allowlist enforcement", () => {
         );
         expect(env.WEB_COUNTER_AE.writeDataPoint).toHaveBeenCalled();
     });
+
+    describe("custom events", () => {
+        function eventEnv(extra: Record<string, string> = {}) {
+            return {
+                ...extra,
+                WEB_COUNTER_AE: {
+                    writeDataPoint: vi.fn(),
+                } as AnalyticsEngineDataset,
+                EVENTS_AE: {
+                    writeDataPoint: vi.fn(),
+                } as AnalyticsEngineDataset,
+            } as unknown as Env;
+        }
+
+        function eventRequest(
+            eventParams: Record<string, string>,
+            userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/51.0.2704.103 Safari/537.36",
+        ) {
+            const request = generateRequestParams({ "user-agent": userAgent });
+            request.url =
+                "https://example.com/collect?" +
+                new URLSearchParams({
+                    sid: "example",
+                    h: "example.com",
+                    p: "/product/42",
+                    ...eventParams,
+                }).toString();
+            // @ts-expect-error - we're mocking the request object
+            return httpMocks.createRequest(request);
+        }
+
+        test("records an event in the events dataset only", () => {
+            const env = eventEnv();
+
+            const response = collectRequestHandler(
+                eventRequest({
+                    en: "download",
+                    ec: "engagement",
+                    ed: '{"kind":"datasheet","file":"a.pdf"}',
+                }) as any,
+                env,
+                { country: "US" },
+            );
+
+            expect(response.status).toBe(200);
+            expect(response.headers.get("Last-Modified")).toBeNull();
+            expect(env.WEB_COUNTER_AE.writeDataPoint).not.toHaveBeenCalled();
+            expect(env.EVENTS_AE.writeDataPoint).toHaveBeenCalledWith({
+                indexes: ["example"],
+                blobs: [
+                    "example.com",
+                    "/product/42",
+                    "US",
+                    "Chrome",
+                    "desktop",
+                    "example",
+                    "download",
+                    "engagement",
+                    '{"file":"a.pdf","kind":"datasheet"}',
+                ],
+            });
+        });
+
+        test("drops an invalid event", () => {
+            const env = eventEnv();
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            const response = collectRequestHandler(
+                eventRequest({ en: "download", ed: "[1,2]" }) as any,
+                env,
+            );
+
+            expect(response.status).toBe(200);
+            expect(env.EVENTS_AE.writeDataPoint).not.toHaveBeenCalled();
+            expect(env.WEB_COUNTER_AE.writeDataPoint).not.toHaveBeenCalled();
+            warn.mockRestore();
+        });
+
+        test("drops events from bots", () => {
+            const env = eventEnv();
+
+            collectRequestHandler(
+                eventRequest(
+                    { en: "download" },
+                    "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+                ) as any,
+                env,
+            );
+
+            expect(env.EVENTS_AE.writeDataPoint).not.toHaveBeenCalled();
+        });
+
+        test("drops events from origins that aren't allowed", () => {
+            const env = eventEnv({
+                TRACKER_ALLOWED_ORIGINS: "https://allowed.example",
+            });
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            collectRequestHandler(eventRequest({ en: "download" }) as any, env);
+
+            expect(env.EVENTS_AE.writeDataPoint).not.toHaveBeenCalled();
+            warn.mockRestore();
+        });
+    });
 });

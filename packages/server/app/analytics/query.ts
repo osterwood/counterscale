@@ -88,7 +88,7 @@ export function intervalToSql(
  *   }
  *
  * */
-function generateEmptyRowsOverInterval(
+export function generateEmptyRowsOverInterval(
     intervalType: "DAY" | "HOUR",
     startDateTime: Date,
     endDateTime: Date,

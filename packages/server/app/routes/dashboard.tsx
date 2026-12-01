@@ -36,6 +36,7 @@ import { UtmMediumCard } from "./resources.utm-medium";
 import { UtmCampaignCard } from "./resources.utm-campaign";
 import { UtmTermCard } from "./resources.utm-term";
 import { UtmContentCard } from "./resources.utm-content";
+import { EventsCards } from "./resources.events";
 
 import {
     getFiltersFromSearchParams,
@@ -347,6 +348,14 @@ export default function Dashboard() {
                         interval={data.interval}
                         filters={data.filters}
                         onFilterChange={handleFilterChange}
+                        timezone={userTimezone}
+                    />
+                </div>
+                <div className="w-full mb-4">
+                    <EventsCards
+                        siteId={data.siteId}
+                        interval={data.interval}
+                        filters={data.filters}
                         timezone={userTimezone}
                     />
                 </div>

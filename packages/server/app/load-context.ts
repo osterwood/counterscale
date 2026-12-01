@@ -1,6 +1,7 @@
 import { type AppLoadContext } from "react-router";
 import { type PlatformProxy } from "wrangler";
 import { AnalyticsEngineAPI } from "./analytics/query";
+import { EventsEngineAPI } from "./analytics/eventsQuery";
 
 interface ExtendedEnv extends Env {
     CF_PAGES_COMMIT_SHA: string;
@@ -12,6 +13,7 @@ declare module "react-router" {
     interface AppLoadContext {
         cloudflare: Cloudflare;
         analyticsEngine: AnalyticsEngineAPI;
+        eventsEngine: EventsEngineAPI;
     }
 }
 
@@ -28,8 +30,15 @@ export const getLoadContext: GetLoadContext = ({ context }) => {
         context.cloudflare.env.CF_DATASET_NAME,
     );
 
+    const eventsEngine = new EventsEngineAPI(
+        context.cloudflare.env.CF_ACCOUNT_ID,
+        context.cloudflare.env.CF_BEARER_TOKEN,
+        context.cloudflare.env.CF_EVENTS_DATASET_NAME,
+    );
+
     return {
         ...context,
         analyticsEngine: analyticsEngine,
+        eventsEngine: eventsEngine,
     };
 };

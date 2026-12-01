@@ -197,6 +197,45 @@ Counterscale.init({
 Counterscale.trackPageview();
 ```
 
+### Custom Events
+
+Record things visitors do on a page, like downloads, button clicks or form submissions. Each event has a name, an optional category, and optional data: a flat object of up to 10 string, number or boolean values (at most 1 KB as JSON).
+
+With the package/module:
+
+```typescript
+import * as Counterscale from "@counterscale/tracker";
+
+Counterscale.trackEvent({
+    name: "download",
+    category: "engagement",
+    data: { file: "datasheet.pdf" },
+});
+```
+
+With the script loader, use `window.counterscale.trackEvent`:
+
+```html
+<a
+    href="/datasheet.pdf"
+    onclick="window.counterscale.trackEvent({ name: 'download', data: { file: 'datasheet.pdf' } })"
+    >Datasheet</a
+>
+```
+
+To record events before the tracker has loaded, queue them; they're sent once it loads:
+
+```html
+<script>
+    window.counterscale = window.counterscale || { q: [] };
+    window.counterscale.q.push(["trackEvent", { name: "signup" }]);
+</script>
+```
+
+Events are sent with `keepalive`, so an event from a click that leaves the page (a download or an outbound link) is still recorded. They don't count as pageviews.
+
+Events are stored in a separate Analytics Engine dataset (`eventsDataset`, bound as `EVENTS_AE`; set `CF_EVENTS_DATASET_NAME` if you rename it). The dashboard's **Events** section graphs events over time, one line per event name, and lists them by name. Click an event to graph just that event, list its data fields under it, and show a table of values for each field; click one of those fields to see its values as stacked bars (the 8 most frequent values). The path, country, browser and device type filters apply to events; the referrer, browser version and UTM filters don't. Events aren't included in the long-term R2 storage, so the dashboard shows the last 90 days of them.
+
 ### Bot Filtering
 
 Hits from known bots and crawlers (detected from the User-Agent with [isbot](https://github.com/omrilotan/isbot)) are not recorded. They get the same response as any other hit. To record them anyway, set the `CF_BOT_FILTER_ENABLED` secret to `false`:

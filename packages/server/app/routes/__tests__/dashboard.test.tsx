@@ -326,6 +326,22 @@ describe("Dashboard route", () => {
                             return { countsByProperty: [] };
                         },
                     },
+                    {
+                        path: "/resources/events",
+                        loader: () => {
+                            return { countsByProperty: [] };
+                        },
+                    },
+                    {
+                        path: "/resources/events-timeseries",
+                        loader: () => {
+                            return {
+                                chartData: [],
+                                labels: [],
+                                intervalType: "DAY",
+                            };
+                        },
+                    },
                 ],
             },
         ]);
@@ -488,6 +504,22 @@ describe("Dashboard route", () => {
                         path: "/resources/utm-content",
                         loader: () => {
                             return { countsByProperty: [] };
+                        },
+                    },
+                    {
+                        path: "/resources/events",
+                        loader: () => {
+                            return { countsByProperty: [] };
+                        },
+                    },
+                    {
+                        path: "/resources/events-timeseries",
+                        loader: () => {
+                            return {
+                                chartData: [],
+                                labels: [],
+                                intervalType: "DAY",
+                            };
                         },
                     },
                 ],
