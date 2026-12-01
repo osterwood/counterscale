@@ -4,7 +4,7 @@ import "vitest-dom/extend-expect";
 import { render, waitFor, screen, cleanup } from "@testing-library/react";
 import { createRoutesStub } from "react-router";
 
-import Root, { Layout } from "../root";
+import Root, { Layout, isDashboardTrackingEnabled } from "../root";
 import * as auth from "~/lib/auth";
 
 // Mock isAuthEnabled to control test behavior
@@ -157,5 +157,62 @@ describe("Layout", () => {
             "content",
             "https://test.counterscale.dev/",
         );
+    });
+
+    test("loads the tracker on dashboard pages by default", async () => {
+        const RemixStub = createRoutesStub([
+            {
+                path: "/",
+                // @ts-expect-error TODO: Figure out how to type this
+                Component: Layout,
+                loader: () => ({ trackDashboard: true }),
+            },
+        ]);
+
+        render(<RemixStub />);
+
+        await waitFor(() =>
+            expect(
+                document.querySelector("#counterscale-script"),
+            ).toBeInTheDocument(),
+        );
+    });
+
+    test("leaves the tracker out when dashboard tracking is off", async () => {
+        const RemixStub = createRoutesStub([
+            {
+                path: "/",
+                // @ts-expect-error TODO: Figure out how to type this
+                Component: Layout,
+                loader: () => ({
+                    trackDashboard: false,
+                    url: "https://test.counterscale.dev/",
+                }),
+            },
+        ]);
+
+        render(<RemixStub />);
+
+        await waitFor(() =>
+            expect(
+                document.querySelector('meta[property="og:url"]'),
+            ).toBeInTheDocument(),
+        );
+        expect(document.querySelector("#counterscale-script")).toBeNull();
+    });
+
+    test("isDashboardTrackingEnabled is on unless set to false", () => {
+        expect(isDashboardTrackingEnabled({})).toBe(true);
+        expect(isDashboardTrackingEnabled(undefined)).toBe(true);
+        expect(
+            isDashboardTrackingEnabled({
+                CF_DASHBOARD_TRACKING_ENABLED: "true",
+            }),
+        ).toBe(true);
+        expect(
+            isDashboardTrackingEnabled({
+                CF_DASHBOARD_TRACKING_ENABLED: "false",
+            }),
+        ).toBe(false);
     });
 });
