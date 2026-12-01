@@ -1,4 +1,8 @@
-import { generateEmptyRowsOverInterval, intervalToSql } from "./query";
+import {
+    dateAndHour,
+    generateEmptyRowsOverInterval,
+    intervalToSql,
+} from "./query";
 import { DEFAULT_EVENTS_DATASET_NAME, EventColumnMappings } from "./events";
 
 import { SearchFilters } from "~/lib/types";
@@ -59,6 +63,15 @@ interface QueryResult<Row> {
     data: Row[];
 }
 
+/** One row of the events archive: an hour's count for one combination of columns. */
+export type EventArchiveRow = {
+    date: string;
+    hour: number; // 0–23, UTC
+    count: number;
+} & {
+    -readonly [K in keyof typeof EventColumnMappings]: string;
+};
+
 export class EventsEngineAPI {
     dataset: string;
     defaultUrl: string;
@@ -105,6 +118,45 @@ export class EventsEngineAPI {
         return `timestamp >= ${startIntervalSql} AND timestamp < ${endIntervalSql}
                 AND ${EventColumnMappings.siteId} = ${sqlString(siteId)}
                 ${eventFiltersToSql(filters)}`;
+    }
+
+    /**
+     * Event counts for every combination of columns, per UTC hour and site,
+     * between start (inclusive) and end (exclusive): the nightly archive.
+     */
+    async getAllEventCountsForAllSites(
+        start: Date,
+        end: Date,
+    ): Promise<EventArchiveRow[]> {
+        const columns = Object.entries(EventColumnMappings);
+        const format = (date: Date) =>
+            dayjs(date).utc().format("YYYY-MM-DD HH:mm:ss");
+        const rows = await this.query<
+            { hour: string; count: string } & Record<string, string>
+        >(`
+            SELECT toStartOfInterval(timestamp, INTERVAL '1' HOUR) as hour,
+                SUM(_sample_interval) as count,
+                ${columns.map(([name, column]) => `${column} as ${name}`).join(", ")}
+            FROM ${this.dataset}
+            WHERE timestamp >= toDateTime('${format(start)}')
+                AND timestamp < toDateTime('${format(end)}')
+            GROUP BY hour, ${columns.map(([, column]) => column).join(", ")}
+            ORDER BY count DESC`);
+
+        return rows.map((row) => {
+            const [date, hour] = dateAndHour(row.hour);
+            const record: EventArchiveRow = {
+                date,
+                hour: Number(hour),
+                count: Number(row.count),
+            } as EventArchiveRow;
+            for (const [name] of columns) {
+                record[name as keyof typeof EventColumnMappings] = String(
+                    row[name] ?? "",
+                );
+            }
+            return record;
+        });
     }
 
     /** [eventName, count] for the page of event names, most frequent first. */

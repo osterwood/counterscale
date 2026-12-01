@@ -18,7 +18,7 @@ Counterscale is free, open source software made available under the MIT license.
 
 ## Limitations
 
-Counterscale is powered primarily by Cloudflare Workers and [Workers Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/). As of February 2025, Workers Analytics Engine has _maximum 90 days retention_, which means Counterscale can only show the last 90 days of recorded data. We do, however, provide long term storage of your data in an R2 bucket using Apache Arrow files. This long term storage is enabled by default and can be disabled using the CLI.
+Counterscale is powered primarily by Cloudflare Workers and [Workers Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/). As of February 2025, Workers Analytics Engine has _maximum 90 days retention_, which means Counterscale can only show the last 90 days of recorded data. We do, however, provide long term storage of your data in an R2 bucket using Apache Arrow files. Each day's file (`analytics-YYYY-MM-DD.arrow`) has a row per UTC hour, site and combination of columns, with views, visitors and bounces. This long term storage is enabled by default and can be disabled using the CLI.
 
 ## Installation
 
@@ -234,7 +234,7 @@ To record events before the tracker has loaded, queue them; they're sent once it
 
 Events are sent with `keepalive`, so an event from a click that leaves the page (a download or an outbound link) is still recorded. They don't count as pageviews.
 
-Events are stored in a separate Analytics Engine dataset (`eventsDataset`, bound as `EVENTS_AE`; set `CF_EVENTS_DATASET_NAME` if you rename it). The dashboard's **Events** section graphs events over time, one line per event name, and lists them by name. Click an event to graph just that event, list its data fields under it, and show a table of values for each field; click one of those fields to see its values as stacked bars (the 8 most frequent values). The path, country, browser and device type filters apply to events; the referrer, browser version and UTM filters don't. Events aren't included in the long-term R2 storage, so the dashboard shows the last 90 days of them.
+Events are stored in a separate Analytics Engine dataset (`eventsDataset`, bound as `EVENTS_AE`; set `CF_EVENTS_DATASET_NAME` if you rename it). The dashboard's **Events** section graphs events over time, one line per event name, and lists them by name. Click an event to graph just that event, list its data fields under it, and show a table of values for each field; click one of those fields to see its values as stacked bars (the 8 most frequent values). The path, country, browser and device type filters apply to events; the referrer, browser version and UTM filters don't. Like pageviews, the dashboard shows the last 90 days of events. With long-term storage enabled, each day's events are also archived to the R2 bucket, in their own file (`events-YYYY-MM-DD.arrow`, next to the pageviews' `analytics-YYYY-MM-DD.arrow`), with a count for each UTC hour and combination of site, event name, category, data, path, country, browser and device type.
 
 ### Bot Filtering
 

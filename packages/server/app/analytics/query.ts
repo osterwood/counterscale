@@ -46,6 +46,15 @@ function accumulateCountsFromRowResult(
     counts.views += Number(row.count);
 }
 
+/**
+ * Splits an hour bucket ("YYYY-MM-DD HH:00:00", UTC) into its date and hour,
+ * for the archive's date and hour columns.
+ */
+export function dateAndHour(bucket: string): [string, string] {
+    const value = String(bucket);
+    return [value.slice(0, 10), String(Number(value.slice(11, 13)))];
+}
+
 export function intervalToSql(
     interval: string,
     tz?: string,
@@ -479,6 +488,11 @@ export class AnalyticsEngineAPI {
         return returnPromise;
     }
 
+    /**
+     * Counts for every combination of the given columns, per UTC hour and site,
+     * between startDateTime (inclusive) and endDateTime (exclusive). Keys are
+     * [date ("YYYY-MM-DD"), hour ("0"–"23"), siteId, ...column values].
+     */
     async getAllCountsByAllColumnsForAllSites(
         columns: (keyof typeof ColumnMappings)[],
         startDateTime: Date,
@@ -499,9 +513,10 @@ export class AnalyticsEngineAPI {
             .utc()
             .format("YYYY-MM-DD HH:mm:ss");
 
+        // grouped by hour, not by timestamp, so each row is an hourly rollup
         const query = `
             SELECT 
-                timestamp,
+                toStartOfInterval(timestamp, INTERVAL '1' HOUR) as hour,
                 SUM(_sample_interval) as count,
                 ${ColumnMappings.siteId} as siteId, 
                 ${ColumnMappings.newVisitor} as isVisitor, 
@@ -509,7 +524,7 @@ export class AnalyticsEngineAPI {
                 ${columnsStrWithAliases}
             FROM ${this.dataset}
             WHERE timestamp >= toDateTime('${startDateTimeSql}') AND timestamp < toDateTime('${endDateTimeSql}')
-            GROUP BY timestamp,
+            GROUP BY hour,
                 ${ColumnMappings.siteId}, 
                 ${ColumnMappings.newVisitor}, 
                 ${ColumnMappings.bounce}, 
@@ -518,7 +533,7 @@ export class AnalyticsEngineAPI {
         `;
 
         type SelectionSet = {
-            date: string;
+            hour: string;
             count: number;
             isVisitor: number;
             isBounce: number;
@@ -534,26 +549,34 @@ export class AnalyticsEngineAPI {
             const responseData =
                 (await response.json()) as AnalyticsQueryResult<SelectionSet>;
 
-
-            return responseData.data.reduce((acc, row) => {
-                // key is the comma joined string of siteId + all columns
+            // Rows that differ only in newVisitor/bounce share a key. A Map
+            // compares array keys by identity, so look them up by a string
+            // and return the arrays.
+            const byKey = new Map<
+                string,
+                { key: string[]; counts: AnalyticsCountResult }
+            >();
+            for (const row of responseData.data) {
                 const key = [
-                    row.date,
+                    ...dateAndHour(row.hour),
                     row.siteId,
                     ...columns.map((c) => String(row[c]).trim()),
                 ];
-
-                if (!acc.has(key)) {
-                    acc.set(key, {
-                        views: 0,
-                        visitors: 0,
-                        bounces: 0,
-                    } as AnalyticsCountResult);
+                const keyStr = JSON.stringify(key);
+                let entry = byKey.get(keyStr);
+                if (!entry) {
+                    entry = {
+                        key,
+                        counts: { views: 0, visitors: 0, bounces: 0 },
+                    };
+                    byKey.set(keyStr, entry);
                 }
+                accumulateCountsFromRowResult(entry.counts, row);
+            }
 
-                accumulateCountsFromRowResult(acc.get(key)!, row);
-                return acc;
-            }, new Map<string[], AnalyticsCountResult>());
+            return new Map(
+                [...byKey.values()].map(({ key, counts }) => [key, counts]),
+            );
         });
     }
 

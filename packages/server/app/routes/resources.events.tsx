@@ -110,6 +110,8 @@ const EventsGraphCard = ({
                         </div>
                     ) : chartData && labels ? (
                         <EventsChart
+                            // new series: start without a hover or highlight
+                            key={`${event}|${field}`}
                             data={chartData}
                             labels={labels}
                             intervalType={intervalType}
