@@ -1,7 +1,14 @@
-import { intervalToSql } from "./query";
+import { generateEmptyRowsOverInterval, intervalToSql } from "./query";
 import { DEFAULT_EVENTS_DATASET_NAME, EventColumnMappings } from "./events";
 
 import { SearchFilters } from "~/lib/types";
+
+import dayjs from "dayjs";
+import utc from "dayjs/plugin/utc";
+import timezone from "dayjs/plugin/timezone";
+
+dayjs.extend(utc);
+dayjs.extend(timezone);
 
 // Dashboard filters that also exist on events. The others (referrer, browser
 // version, device model, UTM) are pageview-only and are ignored for events.
@@ -9,6 +16,16 @@ const EVENT_FILTERS = ["path", "country", "browserName", "deviceType"] as const;
 
 // Upper limit on distinct payloads read when breaking down an event's data
 const MAX_DATA_GROUPS = 1000;
+
+// Most lines drawn on the events graph; the most frequent series are kept
+export const MAX_SERIES = 8;
+
+export interface EventsTimeSeries {
+    // one series per line: its label and a count per bucket
+    series: { label: string; counts: number[] }[];
+    // bucket start times, "YYYY-MM-DD HH:mm:ss" UTC
+    buckets: string[];
+}
 
 /**
  * Quotes a value as an Analytics Engine SQL string literal. The SQL API has no
@@ -115,8 +132,9 @@ export class EventsEngineAPI {
     }
 
     /**
-     * ["key: value", count] for one event's data, most frequent first. Each
-     * key/value pair is counted separately, across all of the event's payloads.
+     * One event's data, broken down per field: for each field, its values and
+     * counts, most frequent first. Fields are ordered by how many events have
+     * them.
      */
     async getEventDataBreakdown(
         siteId: string,
@@ -125,7 +143,7 @@ export class EventsEngineAPI {
         tz?: string,
         filters: SearchFilters = {},
         limit: number = 10,
-    ): Promise<[string, number][]> {
+    ): Promise<EventFieldBreakdown[]> {
         const data = EventColumnMappings.eventData;
         const rows = await this.query<{ data: string; count: string }>(`
             SELECT ${data} as data, SUM(_sample_interval) as count
@@ -136,15 +154,133 @@ export class EventsEngineAPI {
             ORDER BY count DESC
             LIMIT ${MAX_DATA_GROUPS}`);
 
-        return aggregateEventData(rows).slice(0, limit);
+        return aggregateEventData(rows, limit);
+    }
+
+    /**
+     * Events over time, one series per line:
+     * - no event: one series per event name;
+     * - an event: that event's count;
+     * - an event and a field: one series per value of that field.
+     * Keeps the MAX_SERIES most frequent series.
+     */
+    async getEventsTimeSeries(
+        siteId: string,
+        intervalType: "DAY" | "HOUR",
+        startDateTime: Date,
+        endDateTime: Date,
+        tz: string = "Etc/UTC",
+        filters: SearchFilters = {},
+        event?: string,
+        field?: string,
+    ): Promise<EventsTimeSeries> {
+        // tz is interpolated into SQL; accept only IANA-style zone names
+        const zone = /^[A-Za-z0-9_+\-/]+$/.test(tz) ? tz : "Etc/UTC";
+        const name = EventColumnMappings.eventName;
+        const data = EventColumnMappings.eventData;
+        const withData = Boolean(event && field);
+
+        const start = dayjs(startDateTime).tz(zone).utc();
+        const end = dayjs(endDateTime).tz(zone).utc();
+
+        const rows = await this.query<{
+            count: string;
+            bucket: string;
+            name: string;
+            data?: string;
+        }>(`
+            SELECT SUM(_sample_interval) as count,
+                toStartOfInterval(timestamp, INTERVAL '1' ${intervalType}, '${zone}') as _bucket,
+                toDateTime(_bucket, 'Etc/UTC') as bucket,
+                ${name} as name${withData ? `,\n                ${data} as data` : ""}
+            FROM ${this.dataset}
+            WHERE timestamp >= toDateTime('${start.format("YYYY-MM-DD HH:mm:ss")}')
+                AND timestamp < toDateTime('${end.format("YYYY-MM-DD HH:mm:ss")}')
+                AND ${EventColumnMappings.siteId} = ${sqlString(siteId)}
+                ${eventFiltersToSql(filters)}
+                ${event ? `AND ${name} = ${sqlString(event)}` : ""}
+            GROUP BY _bucket, name${withData ? ", data" : ""}
+            ORDER BY _bucket ASC`);
+
+        const buckets = Object.keys(
+            generateEmptyRowsOverInterval(
+                intervalType,
+                startDateTime,
+                endDateTime,
+                zone,
+            ),
+        );
+        return buildEventSeries(rows, buckets, withData ? field : undefined);
     }
 }
 
-/** Sums counts per "key: value" pair across grouped event payloads. */
+/**
+ * Turns grouped rows into per-bucket counts for each series. The series label
+ * is the event name, or (with a field) that field's value in the event's data.
+ */
+export function buildEventSeries(
+    rows: {
+        count: string | number;
+        bucket: string;
+        name: string;
+        data?: string;
+    }[],
+    buckets: string[],
+    field?: string,
+): EventsTimeSeries {
+    const index = new Map(buckets.map((bucket, i) => [bucket, i]));
+    const series = new Map<string, number[]>();
+
+    for (const row of rows) {
+        let label = row.name;
+        if (field !== undefined) {
+            let parsed: Record<string, unknown>;
+            try {
+                parsed = JSON.parse(row.data || "");
+            } catch {
+                continue;
+            }
+            if (!Object.hasOwn(parsed, field)) continue;
+            label = String(parsed[field]);
+        }
+
+        // same key format as the empty buckets (see getViewsGroupedByInterval)
+        const key = dayjs(new Date(row.bucket)).format("YYYY-MM-DD HH:mm:ss");
+        const i = index.get(key);
+        if (i === undefined) continue;
+
+        const counts = series.get(label) || new Array(buckets.length).fill(0);
+        counts[i] += Number(row.count);
+        series.set(label, counts);
+    }
+
+    const total = (counts: number[]) => counts.reduce((a, b) => a + b, 0);
+    return {
+        buckets,
+        series: [...series.entries()]
+            .map(([label, counts]) => ({ label, counts }))
+            .sort((a, b) => total(b.counts) - total(a.counts))
+            .slice(0, MAX_SERIES),
+    };
+}
+
+export interface EventFieldBreakdown {
+    field: string;
+    total: number; // events that have this field
+    values: [string, number][];
+}
+
+/**
+ * Sums counts per value of each field across grouped event payloads. Keeps
+ * the top `limit` values of each field.
+ */
 export function aggregateEventData(
     rows: { data: string; count: string | number }[],
-): [string, number][] {
-    const totals = new Map<string, number>();
+    limit: number = 10,
+): EventFieldBreakdown[] {
+    const fields = new Map<string, Map<string, number>>();
+    const fieldTotals = new Map<string, number>();
+
     for (const row of rows) {
         if (!row.data) continue;
 
@@ -155,11 +291,27 @@ export function aggregateEventData(
             continue;
         }
 
-        for (const [key, value] of Object.entries(parsed)) {
-            const label = `${key}: ${String(value)}`;
-            totals.set(label, (totals.get(label) || 0) + Number(row.count));
+        const count = Number(row.count);
+        for (const [field, value] of Object.entries(parsed)) {
+            const values = fields.get(field) || new Map<string, number>();
+            const label = String(value);
+            values.set(label, (values.get(label) || 0) + count);
+            fields.set(field, values);
+            fieldTotals.set(field, (fieldTotals.get(field) || 0) + count);
         }
     }
 
-    return [...totals.entries()].sort((a, b) => b[1] - a[1]);
+    return [...fields.entries()]
+        .sort(
+            ([a], [b]) =>
+                (fieldTotals.get(b) || 0) - (fieldTotals.get(a) || 0) ||
+                (a < b ? -1 : 1),
+        )
+        .map(([field, values]) => ({
+            field,
+            total: fieldTotals.get(field) || 0,
+            values: [...values.entries()]
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, limit),
+        }));
 }

@@ -234,7 +234,7 @@ To record events before the tracker has loaded, queue them; they're sent once it
 
 Events are sent with `keepalive`, so an event from a click that leaves the page (a download or an outbound link) is still recorded. They don't count as pageviews.
 
-Events are stored in a separate Analytics Engine dataset (`eventsDataset`, bound as `EVENTS_AE`; set `CF_EVENTS_DATASET_NAME` if you rename it). The dashboard's **Events** section lists events by name; click one to see counts for each of its data values. The path, country, browser and device type filters apply to events; the referrer, browser version and UTM filters don't. Events aren't included in the long-term R2 storage, so the dashboard shows the last 90 days of them.
+Events are stored in a separate Analytics Engine dataset (`eventsDataset`, bound as `EVENTS_AE`; set `CF_EVENTS_DATASET_NAME` if you rename it). The dashboard's **Events** section graphs events over time, one line per event name, and lists them by name. Click an event to graph just that event, list its data fields under it, and show a table of values for each field; click one of those fields to see its values as stacked bars (the 8 most frequent values). The path, country, browser and device type filters apply to events; the referrer, browser version and UTM filters don't. Events aren't included in the long-term R2 storage, so the dashboard shows the last 90 days of them.
 
 ### Bot Filtering
 

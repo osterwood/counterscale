@@ -10,7 +10,9 @@ import {
 
 import {
     EventsEngineAPI,
+    MAX_SERIES,
     aggregateEventData,
+    buildEventSeries,
     eventFiltersToSql,
     sqlString,
     unsupportedEventFilters,
@@ -51,19 +53,118 @@ describe("event filters", () => {
 });
 
 describe("aggregateEventData", () => {
-    test("counts each key/value pair across payloads", () => {
+    test("counts each field's values separately, across payloads", () => {
         expect(
             aggregateEventData([
                 { data: '{"file":"a.pdf","kind":"datasheet"}', count: "5" },
                 { data: '{"file":"b.pdf","kind":"datasheet"}', count: "2" },
+                { data: '{"file":"c.step"}', count: "4" },
                 { data: "", count: "9" },
                 { data: "not json", count: "1" },
             ]),
         ).toEqual([
-            ["kind: datasheet", 7],
-            ["file: a.pdf", 5],
-            ["file: b.pdf", 2],
+            {
+                field: "file",
+                total: 11,
+                values: [
+                    ["a.pdf", 5],
+                    ["c.step", 4],
+                    ["b.pdf", 2],
+                ],
+            },
+            { field: "kind", total: 7, values: [["datasheet", 7]] },
         ]);
+    });
+
+    test("keeps the top values of each field", () => {
+        const rows = Array.from({ length: 5 }, (_, i) => ({
+            data: JSON.stringify({ n: i }),
+            count: String(10 - i),
+        }));
+        expect(aggregateEventData(rows, 2)).toEqual([
+            {
+                field: "n",
+                total: 40,
+                values: [
+                    ["0", 10],
+                    ["1", 9],
+                ],
+            },
+        ]);
+    });
+});
+
+describe("buildEventSeries", () => {
+    const buckets = ["2026-11-01 00:00:00", "2026-11-02 00:00:00"];
+
+    test("one series per event name, most frequent first", () => {
+        expect(
+            buildEventSeries(
+                [
+                    { bucket: "2026-11-01 00:00:00", name: "buy", count: "1" },
+                    {
+                        bucket: "2026-11-01 00:00:00",
+                        name: "download",
+                        count: "3",
+                    },
+                    {
+                        bucket: "2026-11-02 00:00:00",
+                        name: "download",
+                        count: "2",
+                    },
+                ],
+                buckets,
+            ),
+        ).toEqual({
+            buckets,
+            series: [
+                { label: "download", counts: [3, 2] },
+                { label: "buy", counts: [1, 0] },
+            ],
+        });
+    });
+
+    test("with a field, one series per value; events without it are skipped", () => {
+        expect(
+            buildEventSeries(
+                [
+                    {
+                        bucket: "2026-11-01 00:00:00",
+                        name: "download",
+                        data: '{"file":"a.pdf","kind":"datasheet"}',
+                        count: "2",
+                    },
+                    {
+                        bucket: "2026-11-02 00:00:00",
+                        name: "download",
+                        data: '{"file":"b.pdf","kind":"datasheet"}',
+                        count: "1",
+                    },
+                    {
+                        bucket: "2026-11-02 00:00:00",
+                        name: "download",
+                        data: '{"kind":"step"}',
+                        count: "5",
+                    },
+                ],
+                buckets,
+                "file",
+            ).series,
+        ).toEqual([
+            { label: "a.pdf", counts: [2, 0] },
+            { label: "b.pdf", counts: [0, 1] },
+        ]);
+    });
+
+    test("keeps at most MAX_SERIES lines", () => {
+        const rows = Array.from({ length: MAX_SERIES + 3 }, (_, i) => ({
+            bucket: "2026-11-01 00:00:00",
+            name: `e${i}`,
+            count: String(100 - i),
+        }));
+        const { series } = buildEventSeries(rows, buckets);
+        expect(series).toHaveLength(MAX_SERIES);
+        expect(series[0].label).toBe("e0");
     });
 });
 
@@ -127,7 +228,9 @@ describe("EventsEngineAPI", () => {
             { country: "US" },
         );
 
-        expect(result).toEqual([["file: a.pdf", 3]]);
+        expect(result).toEqual([
+            { field: "file", total: 3, values: [["a.pdf", 3]] },
+        ]);
 
         const query = fetch.mock.calls[0][1].body as string;
         expect(query).toContain("FROM customEvents");
@@ -142,5 +245,47 @@ describe("EventsEngineAPI", () => {
         await expect(api.getCountByEventName("info", "7d")).rejects.toThrow(
             "Bad Request",
         );
+    });
+
+    test("getEventsTimeSeries queries one event's field per bucket", async () => {
+        const fetch = (global.fetch = vi.fn());
+        fetch.mockResolvedValueOnce(fetchResponse([]));
+
+        const api = new EventsEngineAPI("account", "token");
+        await api.getEventsTimeSeries(
+            "info",
+            "DAY",
+            new Date("2026-11-01T00:00:00Z"),
+            new Date("2026-11-03T00:00:00Z"),
+            "America/New_York",
+            {},
+            "download",
+            "file",
+        );
+
+        const query = fetch.mock.calls[0][1].body as string;
+        expect(query).toContain(
+            "INTERVAL '1' DAY, 'America/New_York') as _bucket",
+        );
+        expect(query).toContain("blob7 = 'download'");
+        expect(query).toContain("GROUP BY _bucket, name, data");
+    });
+
+    test("getEventsTimeSeries rejects an unsafe time zone", async () => {
+        const fetch = (global.fetch = vi.fn());
+        fetch.mockResolvedValueOnce(fetchResponse([]));
+
+        const api = new EventsEngineAPI("account", "token");
+        await api.getEventsTimeSeries(
+            "info",
+            "HOUR",
+            new Date("2026-11-01T00:00:00Z"),
+            new Date("2026-11-01T03:00:00Z"),
+            "UTC') OR ('1",
+        );
+
+        const query = fetch.mock.calls[0][1].body as string;
+        expect(query).toContain("'Etc/UTC') as _bucket");
+        expect(query).not.toContain("OR ('1");
     });
 });

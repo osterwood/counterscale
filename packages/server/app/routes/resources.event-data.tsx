@@ -2,8 +2,9 @@ import type { LoaderFunctionArgs } from "react-router";
 
 import { paramsFromUrl, getFiltersFromSearchParams } from "~/lib/utils";
 import { requireAuth } from "~/lib/auth";
+import type { EventFieldBreakdown } from "~/analytics/eventsQuery";
 
-// Breakdown of one custom event's data: ["key: value", count] rows
+// Breakdown of one custom event's data, per field
 export async function loader({ context, request }: LoaderFunctionArgs) {
     await requireAuth(request, context.cloudflare.env);
     const { eventsEngine } = context;
@@ -15,12 +16,12 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     const filters = getFiltersFromSearchParams(url.searchParams);
 
     if (!event) {
-        return { event, countsByProperty: [] as [string, number][] };
+        return { event, fields: [] as EventFieldBreakdown[] };
     }
 
     return {
         event,
-        countsByProperty: await eventsEngine.getEventDataBreakdown(
+        fields: await eventsEngine.getEventDataBreakdown(
             site,
             event,
             interval,
