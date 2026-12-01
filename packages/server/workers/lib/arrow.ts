@@ -1,4 +1,5 @@
 import { AnalyticsEngineAPI } from "../../app/analytics/query";
+import { EventsEngineAPI } from "../../app/analytics/eventsQuery";
 import { ColumnMappings } from "../../app/analytics/schema";
 import {
     type Data,
@@ -11,6 +12,9 @@ import {
     tableToIPC,
 } from "apache-arrow";
 import dayjs from "dayjs";
+import utc from "dayjs/plugin/utc";
+
+dayjs.extend(utc);
 
 type RecordValue = string | number | null | undefined;
 type Record = { [key: string]: RecordValue };
@@ -72,7 +76,9 @@ function buildUtf8Data(values: (string | null | undefined)[]): Data<Utf8> {
     });
 }
 
-function buildFloat64Data(values: (number | null | undefined)[]): Data<Float64> {
+function buildFloat64Data(
+    values: (number | null | undefined)[],
+): Data<Float64> {
     const buf = new Float64Array(values.length);
     for (let i = 0; i < values.length; i++) {
         buf[i] = values[i] ?? 0;
@@ -119,34 +125,54 @@ export function recordsToTable(records: Record[]): Table {
     return new Table(new RecordBatch(children));
 }
 
+type ArchiveCredentials = {
+    accountId: string;
+    bearerToken: string;
+    dataset?: string;
+};
+
+/** The UTC day before `now`: its date and [start, end) range. */
+export function previousUtcDay(now: Date = new Date()) {
+    const start = dayjs(now).utc().startOf("day").subtract(1, "day");
+    return {
+        date: start.format("YYYY-MM-DD"),
+        start: start.toDate(),
+        end: start.add(1, "day").toDate(),
+    };
+}
+
+/** Writes records to the bucket as an Arrow IPC file. */
+async function putArrow(bucket: R2Bucket, filename: string, records: Record[]) {
+    // Build Arrow table without invoking codegen-based builders.
+    const table = recordsToTable(records);
+    await bucket.put(filename, new Uint8Array(tableToIPC(table, "file")));
+    console.log(`Saved ${records.length} records to ${filename}`);
+    return { filename, recordCount: records.length };
+}
+
+/**
+ * Archives yesterday's (UTC) pageviews to `analytics-YYYY-MM-DD.arrow`: one
+ * row per site and combination of columns, with views, visitors and bounces.
+ */
 export async function extractAsArrow(
-    {
-        accountId,
-        bearerToken,
-        dataset,
-    }: { accountId: string; bearerToken: string; dataset?: string },
+    { accountId, bearerToken, dataset }: ArchiveCredentials,
     bucket: R2Bucket,
+    now: Date = new Date(),
 ) {
     const api = new AnalyticsEngineAPI(accountId, bearerToken, dataset);
-
-    // Get yesterday's date range
-    const yesterday = dayjs().subtract(1, "day");
-    const startDateTime = yesterday.startOf("day").toDate();
-    const endDateTime = yesterday.endOf("day").toDate();
+    const day = previousUtcDay(now);
 
     // Get all columns we want to extract
     const columns = Object.keys(ColumnMappings).filter(
         (key) => key !== "siteId" && key !== "newVisitor" && key !== "bounce",
     ) as (keyof typeof ColumnMappings)[];
 
-    // Fetch data for yesterday
     const data = await api.getAllCountsByAllColumnsForAllSites(
         columns,
-        startDateTime,
-        endDateTime,
+        day.start,
+        day.end,
     );
 
-    // Convert Map to array of records for Arrow table creation
     const records: Record[] = [];
     data.forEach((counts, key) => {
         const [date, siteId, ...columnValues] = key;
@@ -157,30 +183,29 @@ export async function extractAsArrow(
             visitors: counts.visitors,
             bounces: counts.bounces,
         };
-
-        // Add column values
         columns.forEach((column, index) => {
             record[column] = columnValues[index];
         });
-
         records.push(record);
     });
 
-    // Build Arrow table without invoking codegen-based builders.
-    const table = recordsToTable(records);
+    return putArrow(bucket, `analytics-${day.date}.arrow`, records);
+}
 
-    // Convert to Arrow IPC buffer
-    const arrowBuffer = new Uint8Array(tableToIPC(table, "file"));
-
-    // Generate filename with yesterday's date
-    const filename = `analytics-${yesterday.format("YYYY-MM-DD")}.arrow`;
-
-    // Save to R2
-    await bucket.put(filename, arrowBuffer);
-
-    console.log(`Saved ${records.length} records to ${filename}`);
-
-    return { filename, recordCount: records.length };
+/**
+ * Archives yesterday's (UTC) custom events to `events-YYYY-MM-DD.arrow`: one
+ * row per site and combination of event columns, with a count. Events have no
+ * visitor or bounce counts.
+ */
+export async function extractEventsAsArrow(
+    { accountId, bearerToken, dataset }: ArchiveCredentials,
+    bucket: R2Bucket,
+    now: Date = new Date(),
+) {
+    const api = new EventsEngineAPI(accountId, bearerToken, dataset);
+    const day = previousUtcDay(now);
+    const rows = await api.getAllEventCountsForAllSites(day.start, day.end);
+    return putArrow(bucket, `events-${day.date}.arrow`, rows);
 }
 
 // IIFE for testing
@@ -269,6 +294,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
                 mockBucket,
             );
             console.log("Success:", result);
+            const eventsResult = await extractEventsAsArrow(
+                {
+                    accountId,
+                    bearerToken,
+                    dataset: process.env.CF_EVENTS_DATASET_NAME,
+                },
+                mockBucket,
+            );
+            console.log("Success:", eventsResult);
         } catch (error) {
             console.error("Error:", error);
             process.exit(1);

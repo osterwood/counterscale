@@ -179,11 +179,7 @@ export class AnalyticsEngineAPI {
     };
     defaultUrl: string;
 
-    constructor(
-        cfAccountId: string,
-        cfApiToken: string,
-        dataset?: string,
-    ) {
+    constructor(cfAccountId: string, cfApiToken: string, dataset?: string) {
         this.cfAccountId = cfAccountId;
         this.cfApiToken = cfApiToken;
 
@@ -479,6 +475,11 @@ export class AnalyticsEngineAPI {
         return returnPromise;
     }
 
+    /**
+     * Counts for every combination of the given columns, per UTC day and site,
+     * between startDateTime (inclusive) and endDateTime (exclusive). Keys are
+     * [date ("YYYY-MM-DD"), siteId, ...column values].
+     */
     async getAllCountsByAllColumnsForAllSites(
         columns: (keyof typeof ColumnMappings)[],
         startDateTime: Date,
@@ -499,9 +500,10 @@ export class AnalyticsEngineAPI {
             .utc()
             .format("YYYY-MM-DD HH:mm:ss");
 
+        // grouped by day, not by timestamp, so each row is a daily rollup
         const query = `
             SELECT 
-                timestamp,
+                toStartOfInterval(timestamp, INTERVAL '1' DAY) as day,
                 SUM(_sample_interval) as count,
                 ${ColumnMappings.siteId} as siteId, 
                 ${ColumnMappings.newVisitor} as isVisitor, 
@@ -509,7 +511,7 @@ export class AnalyticsEngineAPI {
                 ${columnsStrWithAliases}
             FROM ${this.dataset}
             WHERE timestamp >= toDateTime('${startDateTimeSql}') AND timestamp < toDateTime('${endDateTimeSql}')
-            GROUP BY timestamp,
+            GROUP BY day,
                 ${ColumnMappings.siteId}, 
                 ${ColumnMappings.newVisitor}, 
                 ${ColumnMappings.bounce}, 
@@ -518,7 +520,7 @@ export class AnalyticsEngineAPI {
         `;
 
         type SelectionSet = {
-            date: string;
+            day: string;
             count: number;
             isVisitor: number;
             isBounce: number;
@@ -534,26 +536,34 @@ export class AnalyticsEngineAPI {
             const responseData =
                 (await response.json()) as AnalyticsQueryResult<SelectionSet>;
 
-
-            return responseData.data.reduce((acc, row) => {
-                // key is the comma joined string of siteId + all columns
+            // Rows that differ only in newVisitor/bounce share a key. A Map
+            // compares array keys by identity, so look them up by a string
+            // and return the arrays.
+            const byKey = new Map<
+                string,
+                { key: string[]; counts: AnalyticsCountResult }
+            >();
+            for (const row of responseData.data) {
                 const key = [
-                    row.date,
+                    String(row.day).slice(0, 10),
                     row.siteId,
                     ...columns.map((c) => String(row[c]).trim()),
                 ];
-
-                if (!acc.has(key)) {
-                    acc.set(key, {
-                        views: 0,
-                        visitors: 0,
-                        bounces: 0,
-                    } as AnalyticsCountResult);
+                const keyStr = JSON.stringify(key);
+                let entry = byKey.get(keyStr);
+                if (!entry) {
+                    entry = {
+                        key,
+                        counts: { views: 0, visitors: 0, bounces: 0 },
+                    };
+                    byKey.set(keyStr, entry);
                 }
+                accumulateCountsFromRowResult(entry.counts, row);
+            }
 
-                accumulateCountsFromRowResult(acc.get(key)!, row);
-                return acc;
-            }, new Map<string[], AnalyticsCountResult>());
+            return new Map(
+                [...byKey.values()].map(({ key, counts }) => [key, counts]),
+            );
         });
     }
 

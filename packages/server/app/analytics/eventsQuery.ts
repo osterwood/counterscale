@@ -59,6 +59,11 @@ interface QueryResult<Row> {
     data: Row[];
 }
 
+/** One row of the events archive: a day's count for one combination of columns. */
+export type EventArchiveRow = { date: string; count: number } & {
+    -readonly [K in keyof typeof EventColumnMappings]: string;
+};
+
 export class EventsEngineAPI {
     dataset: string;
     defaultUrl: string;
@@ -105,6 +110,43 @@ export class EventsEngineAPI {
         return `timestamp >= ${startIntervalSql} AND timestamp < ${endIntervalSql}
                 AND ${EventColumnMappings.siteId} = ${sqlString(siteId)}
                 ${eventFiltersToSql(filters)}`;
+    }
+
+    /**
+     * Event counts for every combination of columns, per UTC day and site,
+     * between start (inclusive) and end (exclusive): the nightly archive.
+     */
+    async getAllEventCountsForAllSites(
+        start: Date,
+        end: Date,
+    ): Promise<EventArchiveRow[]> {
+        const columns = Object.entries(EventColumnMappings);
+        const format = (date: Date) =>
+            dayjs(date).utc().format("YYYY-MM-DD HH:mm:ss");
+        const rows = await this.query<
+            { day: string; count: string } & Record<string, string>
+        >(`
+            SELECT toStartOfInterval(timestamp, INTERVAL '1' DAY) as day,
+                SUM(_sample_interval) as count,
+                ${columns.map(([name, column]) => `${column} as ${name}`).join(", ")}
+            FROM ${this.dataset}
+            WHERE timestamp >= toDateTime('${format(start)}')
+                AND timestamp < toDateTime('${format(end)}')
+            GROUP BY day, ${columns.map(([, column]) => column).join(", ")}
+            ORDER BY count DESC`);
+
+        return rows.map((row) => {
+            const record: EventArchiveRow = {
+                date: String(row.day).slice(0, 10),
+                count: Number(row.count),
+            } as EventArchiveRow;
+            for (const [name] of columns) {
+                record[name as keyof typeof EventColumnMappings] = String(
+                    row[name] ?? "",
+                );
+            }
+            return record;
+        });
     }
 
     /** [eventName, count] for the page of event names, most frequent first. */
