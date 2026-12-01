@@ -1,4 +1,5 @@
 import type { AnalyticsEngineDataset } from "@cloudflare/workers-types";
+import { isbot } from "isbot";
 import { IDevice, UAParser } from "ua-parser-js";
 import { maskBrowserVersion } from "~/lib/utils";
 import {
@@ -130,6 +131,17 @@ function extractParamsFromQueryString(requestUrl: string): {
     return params;
 }
 
+// Bot filtering is on unless CF_BOT_FILTER_ENABLED is "false".
+export function isBotFilterEnabled(env: Env): boolean {
+    return env.CF_BOT_FILTER_ENABLED !== "false";
+}
+
+// The raw User-Agent is stored unless CF_STORE_USER_AGENT is "false". The parsed
+// browser, version, device type and model are stored either way.
+export function isUserAgentStorageEnabled(env: Env): boolean {
+    return env.CF_STORE_USER_AGENT !== "false";
+}
+
 function getDeviceTypeFromDevice(device: IDevice): string {
     // see: https://github.com/faisalman/ua-parser-js/issues/182
     return device.type === undefined ? "desktop" : device.type;
@@ -208,7 +220,7 @@ export function collectRequestHandler(
         newSession: 0, // dead column
         bounce: bounceValue,
         // user agent stuff
-        userAgent: userAgent,
+        userAgent: isUserAgentStorageEnabled(env) ? userAgent : undefined,
         browserName: parsedUserAgent.getBrowser().name,
         browserVersion: browserVersion,
         deviceModel: parsedUserAgent.getDevice().model,
@@ -228,7 +240,10 @@ export function collectRequestHandler(
         data.country = country;
     }
 
-    writeDataPoint(env.WEB_COUNTER_AE, data);
+    // Known bots and crawlers get the same response, but nothing is recorded
+    if (!(isBotFilterEnabled(env) && isbot(userAgent))) {
+        writeDataPoint(env.WEB_COUNTER_AE, data);
+    }
 
     return trackingGifResponse(nextLastModifiedDate);
 }

@@ -12,6 +12,8 @@ declare namespace Cloudflare {
 		CF_STORAGE_ENABLED: string;
 		CF_DATASET_NAME: string;
 		TRACKER_ALLOWED_ORIGINS?: string;
+		CF_BOT_FILTER_ENABLED: string;
+		CF_STORE_USER_AGENT: string;
 		DAILY_ROLLUPS: R2Bucket;
 		WEB_COUNTER_AE: AnalyticsEngineDataset;
 		ASSETS: Fetcher;

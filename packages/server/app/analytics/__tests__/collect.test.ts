@@ -426,6 +426,101 @@ describe("collectRequestHandler", () => {
         expect(blobs[13]).toBe(""); // utm_term (empty)
         expect(blobs[14]).toBe(""); // utm_content (empty)
     });
+
+    describe("bot filtering", () => {
+        const botRequestParams = generateRequestParams({
+            "user-agent":
+                "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+        });
+
+        test("does not record hits from known bots", () => {
+            const env = {
+                WEB_COUNTER_AE: {
+                    writeDataPoint: vi.fn(),
+                } as AnalyticsEngineDataset,
+            } as Env;
+
+            // @ts-expect-error - we're mocking the request object
+            const request = httpMocks.createRequest(botRequestParams);
+
+            const response = collectRequestHandler(request as any, env);
+
+            expect(response.status).toBe(200);
+            expect(response.headers.get("Content-Type")).toBe("image/gif");
+            expect(env.WEB_COUNTER_AE.writeDataPoint).not.toHaveBeenCalled();
+        });
+
+        test("records hits from bots when CF_BOT_FILTER_ENABLED is false", () => {
+            const env = {
+                CF_BOT_FILTER_ENABLED: "false",
+                WEB_COUNTER_AE: {
+                    writeDataPoint: vi.fn(),
+                } as AnalyticsEngineDataset,
+            } as Env;
+
+            // @ts-expect-error - we're mocking the request object
+            const request = httpMocks.createRequest(botRequestParams);
+
+            collectRequestHandler(request as any, env);
+
+            expect(env.WEB_COUNTER_AE.writeDataPoint).toHaveBeenCalled();
+        });
+
+        test("records hits from browsers", () => {
+            const env = {
+                WEB_COUNTER_AE: {
+                    writeDataPoint: vi.fn(),
+                } as AnalyticsEngineDataset,
+            } as Env;
+
+            // @ts-expect-error - we're mocking the request object
+            const request = httpMocks.createRequest(defaultRequestParams);
+
+            collectRequestHandler(request as any, env);
+
+            expect(env.WEB_COUNTER_AE.writeDataPoint).toHaveBeenCalled();
+        });
+    });
+
+    describe("user agent storage", () => {
+        test("stores the raw user agent by default", () => {
+            const env = {
+                WEB_COUNTER_AE: {
+                    writeDataPoint: vi.fn(),
+                } as AnalyticsEngineDataset,
+            } as Env;
+
+            // @ts-expect-error - we're mocking the request object
+            const request = httpMocks.createRequest(defaultRequestParams);
+
+            collectRequestHandler(request as any, env);
+
+            const blobs = (env.WEB_COUNTER_AE.writeDataPoint as Mock).mock
+                .calls[0][0].blobs;
+            expect(blobs[1]).toContain("Mozilla/5.0");
+        });
+
+        test("omits the raw user agent when CF_STORE_USER_AGENT is false", () => {
+            const env = {
+                CF_STORE_USER_AGENT: "false",
+                WEB_COUNTER_AE: {
+                    writeDataPoint: vi.fn(),
+                } as AnalyticsEngineDataset,
+            } as Env;
+
+            // @ts-expect-error - we're mocking the request object
+            const request = httpMocks.createRequest(defaultRequestParams);
+
+            collectRequestHandler(request as any, env);
+
+            const blobs = (env.WEB_COUNTER_AE.writeDataPoint as Mock).mock
+                .calls[0][0].blobs;
+            expect(blobs[1]).toBe(""); // raw user agent
+            expect(blobs[5]).toBe("Chrome"); // browser name is still parsed
+            expect(blobs[8]).toBe("51.x.x.x"); // browser version
+            expect(blobs[9]).toBe("desktop"); // device type
+        });
+    });
 });
 
 describe("collectRequestHandler allowlist enforcement", () => {
