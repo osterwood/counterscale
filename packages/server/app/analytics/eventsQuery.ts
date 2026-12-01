@@ -1,4 +1,8 @@
-import { generateEmptyRowsOverInterval, intervalToSql } from "./query";
+import {
+    dateAndHour,
+    generateEmptyRowsOverInterval,
+    intervalToSql,
+} from "./query";
 import { DEFAULT_EVENTS_DATASET_NAME, EventColumnMappings } from "./events";
 
 import { SearchFilters } from "~/lib/types";
@@ -59,8 +63,12 @@ interface QueryResult<Row> {
     data: Row[];
 }
 
-/** One row of the events archive: a day's count for one combination of columns. */
-export type EventArchiveRow = { date: string; count: number } & {
+/** One row of the events archive: an hour's count for one combination of columns. */
+export type EventArchiveRow = {
+    date: string;
+    hour: number; // 0–23, UTC
+    count: number;
+} & {
     -readonly [K in keyof typeof EventColumnMappings]: string;
 };
 
@@ -113,7 +121,7 @@ export class EventsEngineAPI {
     }
 
     /**
-     * Event counts for every combination of columns, per UTC day and site,
+     * Event counts for every combination of columns, per UTC hour and site,
      * between start (inclusive) and end (exclusive): the nightly archive.
      */
     async getAllEventCountsForAllSites(
@@ -124,20 +132,22 @@ export class EventsEngineAPI {
         const format = (date: Date) =>
             dayjs(date).utc().format("YYYY-MM-DD HH:mm:ss");
         const rows = await this.query<
-            { day: string; count: string } & Record<string, string>
+            { hour: string; count: string } & Record<string, string>
         >(`
-            SELECT toStartOfInterval(timestamp, INTERVAL '1' DAY) as day,
+            SELECT toStartOfInterval(timestamp, INTERVAL '1' HOUR) as hour,
                 SUM(_sample_interval) as count,
                 ${columns.map(([name, column]) => `${column} as ${name}`).join(", ")}
             FROM ${this.dataset}
             WHERE timestamp >= toDateTime('${format(start)}')
                 AND timestamp < toDateTime('${format(end)}')
-            GROUP BY day, ${columns.map(([, column]) => column).join(", ")}
+            GROUP BY hour, ${columns.map(([, column]) => column).join(", ")}
             ORDER BY count DESC`);
 
         return rows.map((row) => {
+            const [date, hour] = dateAndHour(row.hour);
             const record: EventArchiveRow = {
-                date: String(row.day).slice(0, 10),
+                date,
+                hour: Number(hour),
                 count: Number(row.count),
             } as EventArchiveRow;
             for (const [name] of columns) {

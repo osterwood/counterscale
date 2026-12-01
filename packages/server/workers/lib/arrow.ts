@@ -152,7 +152,8 @@ async function putArrow(bucket: R2Bucket, filename: string, records: Record[]) {
 
 /**
  * Archives yesterday's (UTC) pageviews to `analytics-YYYY-MM-DD.arrow`: one
- * row per site and combination of columns, with views, visitors and bounces.
+ * row per UTC hour, site and combination of columns, with views, visitors and
+ * bounces.
  */
 export async function extractAsArrow(
     { accountId, bearerToken, dataset }: ArchiveCredentials,
@@ -175,9 +176,10 @@ export async function extractAsArrow(
 
     const records: Record[] = [];
     data.forEach((counts, key) => {
-        const [date, siteId, ...columnValues] = key;
+        const [date, hour, siteId, ...columnValues] = key;
         const record: Record = {
             date,
+            hour: Number(hour),
             siteId,
             views: counts.views,
             visitors: counts.visitors,
@@ -194,7 +196,7 @@ export async function extractAsArrow(
 
 /**
  * Archives yesterday's (UTC) custom events to `events-YYYY-MM-DD.arrow`: one
- * row per site and combination of event columns, with a count. Events have no
+ * row per UTC hour, site and combination of event columns, with a count. Events have no
  * visitor or bounce counts.
  */
 export async function extractEventsAsArrow(

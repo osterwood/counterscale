@@ -186,9 +186,9 @@ describe("nightly archive", () => {
         vi.restoreAllMocks();
     });
 
-    test("pageviews: one dated row per day, site and column values", async () => {
+    test("pageviews: one row per hour, site and column values", async () => {
         const base = {
-            day: "2026-11-30 00:00:00",
+            hour: "2026-11-30 14:00:00",
             siteId: "info",
             host: "info.example.com",
             userAgent: "",
@@ -209,6 +209,14 @@ describe("nightly archive", () => {
         respondWith([
             { ...base, count: 5, isVisitor: 1, isBounce: 1 },
             { ...base, count: 3, isVisitor: 0, isBounce: 0 },
+            // the same page an hour later is its own row
+            {
+                ...base,
+                hour: "2026-11-30 15:00:00",
+                count: 2,
+                isVisitor: 0,
+                isBounce: 0,
+            },
         ]);
 
         const result = await extractAsArrow(credentials, bucket, now);
@@ -222,13 +230,15 @@ describe("nightly archive", () => {
         );
         expect(result).toEqual({
             filename: "analytics-2026-11-30.arrow",
-            recordCount: 1,
+            recordCount: 2,
         });
         const { filename, rows } = archived();
         expect(filename).toBe("analytics-2026-11-30.arrow");
-        expect(rows).toHaveLength(1);
+        expect(rows).toHaveLength(2);
+        expect(rows[1]).toMatchObject({ hour: 15, views: 2 });
         expect(rows[0]).toMatchObject({
             date: "2026-11-30",
+            hour: 14,
             siteId: "info",
             path: "/",
             views: 8,
@@ -240,7 +250,7 @@ describe("nightly archive", () => {
     test("events: a separate file, with a count per combination", async () => {
         respondWith([
             {
-                day: "2026-11-30 00:00:00",
+                hour: "2026-11-30 09:00:00",
                 count: "4",
                 host: "info.example.com",
                 path: "/hub",
@@ -273,6 +283,7 @@ describe("nightly archive", () => {
         expect(filename).toBe("events-2026-11-30.arrow");
         expect(rows[0]).toEqual({
             date: "2026-11-30",
+            hour: 9,
             count: 4,
             host: "info.example.com",
             path: "/hub",

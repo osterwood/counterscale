@@ -46,6 +46,15 @@ function accumulateCountsFromRowResult(
     counts.views += Number(row.count);
 }
 
+/**
+ * Splits an hour bucket ("YYYY-MM-DD HH:00:00", UTC) into its date and hour,
+ * for the archive's date and hour columns.
+ */
+export function dateAndHour(bucket: string): [string, string] {
+    const value = String(bucket);
+    return [value.slice(0, 10), String(Number(value.slice(11, 13)))];
+}
+
 export function intervalToSql(
     interval: string,
     tz?: string,
@@ -179,7 +188,11 @@ export class AnalyticsEngineAPI {
     };
     defaultUrl: string;
 
-    constructor(cfAccountId: string, cfApiToken: string, dataset?: string) {
+    constructor(
+        cfAccountId: string,
+        cfApiToken: string,
+        dataset?: string,
+    ) {
         this.cfAccountId = cfAccountId;
         this.cfApiToken = cfApiToken;
 
@@ -476,9 +489,9 @@ export class AnalyticsEngineAPI {
     }
 
     /**
-     * Counts for every combination of the given columns, per UTC day and site,
+     * Counts for every combination of the given columns, per UTC hour and site,
      * between startDateTime (inclusive) and endDateTime (exclusive). Keys are
-     * [date ("YYYY-MM-DD"), siteId, ...column values].
+     * [date ("YYYY-MM-DD"), hour ("0"–"23"), siteId, ...column values].
      */
     async getAllCountsByAllColumnsForAllSites(
         columns: (keyof typeof ColumnMappings)[],
@@ -500,10 +513,10 @@ export class AnalyticsEngineAPI {
             .utc()
             .format("YYYY-MM-DD HH:mm:ss");
 
-        // grouped by day, not by timestamp, so each row is a daily rollup
+        // grouped by hour, not by timestamp, so each row is an hourly rollup
         const query = `
             SELECT 
-                toStartOfInterval(timestamp, INTERVAL '1' DAY) as day,
+                toStartOfInterval(timestamp, INTERVAL '1' HOUR) as hour,
                 SUM(_sample_interval) as count,
                 ${ColumnMappings.siteId} as siteId, 
                 ${ColumnMappings.newVisitor} as isVisitor, 
@@ -511,7 +524,7 @@ export class AnalyticsEngineAPI {
                 ${columnsStrWithAliases}
             FROM ${this.dataset}
             WHERE timestamp >= toDateTime('${startDateTimeSql}') AND timestamp < toDateTime('${endDateTimeSql}')
-            GROUP BY day,
+            GROUP BY hour,
                 ${ColumnMappings.siteId}, 
                 ${ColumnMappings.newVisitor}, 
                 ${ColumnMappings.bounce}, 
@@ -520,7 +533,7 @@ export class AnalyticsEngineAPI {
         `;
 
         type SelectionSet = {
-            day: string;
+            hour: string;
             count: number;
             isVisitor: number;
             isBounce: number;
@@ -545,7 +558,7 @@ export class AnalyticsEngineAPI {
             >();
             for (const row of responseData.data) {
                 const key = [
-                    String(row.day).slice(0, 10),
+                    ...dateAndHour(row.hour),
                     row.siteId,
                     ...columns.map((c) => String(row[c]).trim()),
                 ];
