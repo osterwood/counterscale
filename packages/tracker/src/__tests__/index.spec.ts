@@ -1,4 +1,12 @@
-import { describe, test, expect, beforeAll, afterEach, vi } from "vitest";
+import {
+    describe,
+    test,
+    expect,
+    beforeAll,
+    beforeEach,
+    afterEach,
+    vi,
+} from "vitest";
 
 import * as Counterscale from "../index";
 import * as requestModule from "../lib/request";
@@ -241,6 +249,116 @@ describe("api", () => {
             });
 
             expect(mockXhrObjects).toHaveLength(1);
+        });
+    });
+
+    describe("trackEvent", () => {
+        let fetchMock: ReturnType<typeof vi.fn>;
+
+        function sentParams() {
+            const url = new URL(fetchMock.mock.calls[0][0] as string);
+            return Object.fromEntries(url.searchParams.entries());
+        }
+
+        beforeEach(() => {
+            fetchMock = vi.fn(() => Promise.resolve(new Response()));
+            vi.stubGlobal("fetch", fetchMock);
+        });
+
+        afterEach(() => {
+            vi.stubGlobal("fetch", undefined);
+        });
+
+        test("throws if not initialized", () => {
+            expect(() =>
+                Counterscale.trackEvent({ name: "download" }),
+            ).toThrow();
+        });
+
+        test("sends the event with keepalive, not as a pageview", () => {
+            Counterscale.init({
+                siteId: "test-id",
+                reporterUrl: "https://example.com/collect",
+                autoTrackPageviews: false,
+                reportOnLocalhost: true,
+            });
+
+            Counterscale.trackEvent({
+                name: "download",
+                category: "engagement",
+                data: { file: "datasheet.pdf", size: 12 },
+            });
+
+            expect(fetchMock).toHaveBeenCalledOnce();
+            expect(fetchMock.mock.calls[0][1]).toMatchObject({
+                keepalive: true,
+                credentials: "omit",
+            });
+            expect(sentParams()).toMatchObject({
+                sid: "test-id",
+                p: window.location.pathname,
+                en: "download",
+                ec: "engagement",
+                ed: '{"file":"datasheet.pdf","size":12}',
+            });
+            expect(sentParams()).not.toHaveProperty("ht");
+            expect(mockXhrObjects).toHaveLength(0);
+        });
+
+        test("omits empty category and data", () => {
+            Counterscale.init({
+                siteId: "test-id",
+                reporterUrl: "https://example.com/collect",
+                autoTrackPageviews: false,
+                reportOnLocalhost: true,
+            });
+
+            Counterscale.trackEvent({ name: "signup", data: {} });
+
+            expect(sentParams()).not.toHaveProperty("ec");
+            expect(sentParams()).not.toHaveProperty("ed");
+        });
+
+        test("ignores an event without a name", () => {
+            Counterscale.init({
+                siteId: "test-id",
+                reporterUrl: "https://example.com/collect",
+                autoTrackPageviews: false,
+                reportOnLocalhost: true,
+            });
+
+            Counterscale.trackEvent({ name: " " });
+
+            expect(fetchMock).not.toHaveBeenCalled();
+        });
+
+        test("doesn't report on localhost by default", () => {
+            Counterscale.init({
+                siteId: "test-id",
+                reporterUrl: "https://example.com/collect",
+                autoTrackPageviews: false,
+            });
+
+            Counterscale.trackEvent({ name: "download" });
+
+            expect(fetchMock).not.toHaveBeenCalled();
+        });
+
+        test("falls back to XHR without fetch", () => {
+            vi.stubGlobal("fetch", undefined);
+            Counterscale.init({
+                siteId: "test-id",
+                reporterUrl: "https://example.com/collect",
+                autoTrackPageviews: false,
+                reportOnLocalhost: true,
+            });
+
+            Counterscale.trackEvent({ name: "download" });
+
+            expect(mockXhrObjects).toHaveLength(1);
+            expect(mockXhrObjects[0].open.mock.calls[0][1]).toContain(
+                "en=download",
+            );
         });
     });
 });

@@ -2,6 +2,7 @@ import type { AnalyticsEngineDataset } from "@cloudflare/workers-types";
 import { isbot } from "isbot";
 import { IDevice, UAParser } from "ua-parser-js";
 import { maskBrowserVersion } from "~/lib/utils";
+import { parseEvent, writeEventDataPoint } from "./events";
 import {
     parseAllowedOrigins,
     extractHost,
@@ -177,6 +178,31 @@ export function collectRequestHandler(
     const userAgent = request.headers.get("user-agent") || undefined;
 
     const parsedUserAgent = new UAParser(userAgent);
+
+    // Custom events (an `en` param) go to the events dataset. They don't count
+    // as pageviews and don't touch the visitor/bounce cache headers.
+    if (params.en !== undefined) {
+        const event = parseEvent(params);
+        if (!event) {
+            console.warn(`Dropped invalid event for site "${siteId}"`);
+        } else if (!(isBotFilterEnabled(env) && isbot(userAgent))) {
+            writeEventDataPoint(env.EVENTS_AE, {
+                ...event,
+                siteId,
+                host: params.h,
+                path: params.p,
+                country:
+                    typeof extra?.country === "string"
+                        ? extra.country
+                        : undefined,
+                browserName: parsedUserAgent.getBrowser().name,
+                deviceType: getDeviceTypeFromDevice(
+                    parsedUserAgent.getDevice(),
+                ),
+            });
+        }
+        return trackingGifResponse();
+    }
 
     // Check if hit type parameter is provided in the request
     // If it is, use it to derive visit and bounce values; otherwise, calculate them using the If-Modified-Since header

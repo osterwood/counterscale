@@ -1,4 +1,5 @@
 import { AnalyticsEngineAPI } from "../../analytics/query";
+import { EventsEngineAPI } from "../../analytics/eventsQuery";
 
 export function createFetchResponse<T>(data: T) {
     return {
@@ -14,6 +15,7 @@ export function getDefaultContext() {
                 "testAccountId",
                 "testApiToken",
             ),
+            eventsEngine: new EventsEngineAPI("testAccountId", "testApiToken"),
             cloudflare: {
                 env: {
                     CF_BEARER_TOKEN: "fake",

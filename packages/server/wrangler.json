@@ -8,12 +8,17 @@
         "directory": "./build/client"
     },
     "vars": {
-        "CF_DATASET_NAME": "metricsDataset"
+        "CF_DATASET_NAME": "metricsDataset",
+        "CF_EVENTS_DATASET_NAME": "eventsDataset"
     },
     "analytics_engine_datasets": [
         {
             "binding": "WEB_COUNTER_AE",
             "dataset": "metricsDataset"
+        },
+        {
+            "binding": "EVENTS_AE",
+            "dataset": "eventsDataset"
         }
     ],
     "r2_buckets": [
